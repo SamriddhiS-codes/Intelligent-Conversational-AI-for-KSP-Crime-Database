@@ -1,13 +1,14 @@
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from .config import get_settings
+from sqlalchemy import text
 from .database import test_connection, engine, Base
-from .routes import auth, query, analytics, export, conversations, crimes
+from .routes import auth, query, analytics, export, conversations, crimes, documents
 from .services.sql_service import get_schema_summary
 from .database import SessionLocal
 
 # Import models so SQLAlchemy creates the tables
-from .models import user, crime, conversation  # noqa
+from .models import user, crime, conversation, document  # noqa
 
 settings = get_settings()
 
@@ -45,10 +46,14 @@ app.include_router(analytics.router)
 app.include_router(export.router)
 app.include_router(conversations.router)
 app.include_router(crimes.router)
+app.include_router(documents.router)
 
 
 @app.on_event("startup")
 async def startup():
+    # pgvector must exist before create_all builds tables with vector columns
+    with engine.begin() as conn:
+        conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
     Base.metadata.create_all(bind=engine)
     print("✅ Database tables ready")
     if test_connection():

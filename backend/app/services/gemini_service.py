@@ -68,7 +68,8 @@ def _generate(model, prompt: str):
             "or ask an admin to upgrade the Gemini API plan."
         ) from e
 
-def classify_and_generate_sql(user_question: str, conversation_history: list[dict] = None) -> dict:
+def classify_and_generate_sql(user_question: str, conversation_history: list[dict] = None, has_documents: bool = False,
+                             document_excerpts: str = "") -> dict:
     """
     Single combined call: classifies intent AND (if applicable) generates SQL
     in one round trip. Also detects whether the question ALSO needs semantic
@@ -88,10 +89,27 @@ def classify_and_generate_sql(user_question: str, conversation_history: list[dic
         for turn in last_turns:
             history_context += f"{turn['role'].upper()}: {turn['content']}\n"
 
+    document_intent = ""
+    document_context = ""
+    if has_documents:
+        document_intent = (
+            "\n- document_qa: the user has saved PDF documents (e.g. FIR / investigation reports). "
+            "Choose this when the question refers to an uploaded document/PDF/file/report, OR when "
+            "the DOCUMENT EXCERPTS below actually contain the answer to a question about a specific "
+            "case, incident, suspect, victim, evidence or investigation detail (value stolen, CCTV, "
+            "witnesses, arrests, next steps). Do NOT choose it for counts, lists, trends or statistics "
+            "across many cases, or when the excerpts are unrelated to the question."
+        )
+        document_context = (
+            "\nDOCUMENT EXCERPTS (most similar passages from the user's saved PDFs):\n"
+            + (document_excerpts or "(none were similar to this question)")
+            + "\n"
+        )
+
     prompt = f"""{DB_SCHEMA_CONTEXT}
 {history_context}
 USER QUESTION: {user_question}
-
+{document_context}
 Classify the message into exactly one intent:
 - query: asking for specific crime records or counts
 - analytics: asking for patterns, trends, hotspots, comparisons
@@ -100,10 +118,10 @@ Classify the message into exactly one intent:
   cases, or asking "have we seen cases like this before" (this is about matching
   case NARRATIVES/circumstances, not filtering by exact field values)
 - greeting: hello, hi, introduction
-- unsupported: completely unrelated to crime data
+- unsupported: completely unrelated to crime data{document_intent}
 
 If intent is "query", "analytics", or "prediction", also generate the PostgreSQL SELECT query
-that answers it, following the RULES above. If intent is "similar_cases", "greeting", or
+that answers it, following the RULES above. If intent is "similar_cases", "document_qa", "greeting", or
 "unsupported", or if the question cannot be answered with this schema, set "sql" to null.
 
 ADDITIONALLY: set "also_retrieve_similar" to true ONLY if intent is "query", "analytics",
@@ -128,6 +146,8 @@ Respond with ONLY raw JSON (no markdown, no backticks), in exactly this shape:
 
     intent = str(parsed.get("intent", "query")).lower()
     valid = {"query", "analytics", "prediction", "similar_cases", "greeting", "unsupported"}
+    if has_documents:
+        valid.add("document_qa")
     if intent not in valid:
         intent = "query"
 

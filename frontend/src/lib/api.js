@@ -30,12 +30,29 @@ export const login = (username, password) =>
 export const register = (username, email, password, role = "investigator") =>
   client.post("/api/auth/register", { username, email, password, role }).then((r) => r.data);
 
-export const runQuery = (question, conversation_history = [], conversation_id = null) =>
+export const runQuery = (question, conversation_history = [], conversation_id = null, document_ids = null, force_documents = false) =>
   client
-    .post("/query/", { question, conversation_history, conversation_id })
+    .post("/query/", { question, conversation_history, conversation_id, document_ids, force_documents })
     .then((r) => r.data);
 
+export const uploadDocument = (file, onProgress) => {
+  const form = new FormData();
+  form.append("file", file);
+  return client
+    .post("/documents/upload", form, {
+      onUploadProgress: (e) => e.total && onProgress?.(Math.round((e.loaded / e.total) * 100)),
+    })
+    .then((r) => r.data);
+};
+
+export const getDocuments = () => client.get("/documents/").then((r) => r.data);
+
+export const deleteDocument = (id) => client.delete(`/documents/${id}`).then((r) => r.data);
+
 export const getConversations = () => client.get("/conversations/").then((r) => r.data);
+
+export const deleteConversation = (id) =>
+  client.delete(`/conversations/${id}`).then((r) => r.data);
 
 export const getConversation = (id) =>
   client.get(`/conversations/${id}`).then((r) => r.data);
