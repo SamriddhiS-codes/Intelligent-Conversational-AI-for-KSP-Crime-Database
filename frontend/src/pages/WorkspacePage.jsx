@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { History } from "lucide-react";
+import { History, FileText } from "lucide-react";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { WorkspaceHeader } from "../components/workspace/WorkspaceHeader";
 import { SummaryCard } from "../components/workspace/SummaryCard";
@@ -12,6 +12,8 @@ import { CrimeNetworkCard } from "../components/workspace/CrimeNetworkCard";
 import { DistrictBreakdownCard } from "../components/workspace/DistrictBreakdownCard";
 import { PredictiveSignalCard } from "../components/workspace/PredictiveSignalCard";
 import { ReportExportButton } from "../components/workspace/ReportExportButton";
+import { DocumentPanel } from "../components/workspace/DocumentPanel";
+import { DocumentSourcesCard } from "../components/workspace/DocumentSourcesCard";
 import { HeroSearch } from "../components/home/HeroSearch";
 import { ChatHistorySidebar } from "../components/workspace/ChatHistorySidebar";
 import { useRef, useEffect, useState } from "react";
@@ -32,11 +34,11 @@ function MarkdownText({ text }) {
 }
 
 function QueryBlock({ entry }) {
-  const { question, data } = entry;
-  const { intent, summary, message, sql, results, row_count, askedAt } = data;
+  const { question, data, attachment } = entry;
+  const { intent, summary, message, sql, results, row_count, askedAt, sources } = data;
 
-  const isRecordLike = results?.length && "fir_number" in results[0];
-  const isAggregateLike = results?.length && !isRecordLike;
+  const isRecordLike = results?.length > 0 && "fir_number" in results[0];
+  const isAggregateLike = results?.length > 0 && !isRecordLike;
   const wantsHotspot = intent === "analytics" && HOTSPOT_HINT.test(question);
   const wantsNetwork = intent === "analytics" && NETWORK_HINT.test(question);
   const wantsPrediction = intent === "prediction";
@@ -48,6 +50,12 @@ function QueryBlock({ entry }) {
     <div className="mb-10">
       <div className="flex justify-end mb-4">
         <div className="bg-accent text-white rounded-2xl rounded-tr-sm px-4 sm:px-5 py-2.5 sm:py-3 max-w-[85%] sm:max-w-xl text-sm font-medium shadow-sm">
+          {attachment && (
+            <div className="flex items-center gap-1.5 text-xs bg-white/15 rounded-lg px-2.5 py-1.5 mb-2">
+              <FileText className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+              <span className="truncate">{attachment}</span>
+            </div>
+          )}
           {question}
         </div>
       </div>
@@ -66,6 +74,11 @@ function QueryBlock({ entry }) {
             <div className="lg:col-span-2">
               <ExplainabilityCard sql={sql} intent={intent} askedAt={askedAt} delay={0.08} />
             </div>
+            {intent === "document_qa" && (
+              <div className="lg:col-span-2">
+                <DocumentSourcesCard sources={sources} delay={0.1} />
+              </div>
+            )}
             {isRecordLike && (
               <div className="lg:col-span-2">
                 <p className="text-xs font-medium tracking-wide uppercase text-ink-muted mb-3">
@@ -97,7 +110,26 @@ function QueryBlock({ entry }) {
 
 export function WorkspacePage() {
   const { t } = useTranslation();
-  const { chatEntries, loading, error, ask, history, workspace } = useWorkspace();
+  const { chatEntries, loading, error, ask, history, workspace, uploading } = useWorkspace();
+  const [pendingFile, setPendingFile] = useState(null);
+  const [dragging, setDragging] = useState(false);
+  const [attachError, setAttachError] = useState(null);
+
+  const attach = (file) => {
+    setAttachError(null);
+    if (!file) return;
+    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+      setAttachError("Only PDF files can be attached.");
+      return;
+    }
+    setPendingFile(file);
+  };
+
+  const send = (question, file) => {
+    setPendingFile(null);
+    setAttachError(null);
+    ask(question, { file });
+  };
   const bottomRef = useRef(null);
   const [historyOpen, setHistoryOpen] = useState(false);
 
@@ -141,7 +173,7 @@ export function WorkspacePage() {
                 <span className="animate-pulse">●</span>
                 <span className="animate-pulse delay-100">●</span>
                 <span className="animate-pulse delay-200">●</span>
-                <span className="ml-2">{t("workspace.analyzing")}</span>
+                <span className="ml-2">{uploading ? "Reading & indexing your PDF…" : t("workspace.analyzing")}</span>
               </div>
             </div>
           )}
@@ -162,8 +194,21 @@ export function WorkspacePage() {
         )}
 
         <div className="sticky bottom-0 bg-bg-primary/90 backdrop-blur border-t border-border px-4 sm:px-6 py-3 sm:py-4">
-          <div className="max-w-3xl mx-auto">
-            <HeroSearch compact onSubmit={ask} />
+          <div
+            className={`max-w-3xl mx-auto rounded-3xl transition-colors ${dragging ? "ring-2 ring-accent/50 bg-highlight/40" : ""}`}
+            onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(e) => { e.preventDefault(); setDragging(false); attach(e.dataTransfer.files?.[0]); }}
+          >
+            <DocumentPanel />
+            {attachError && <p className="text-xs text-red-600 mb-2 px-1">⚠️ {attachError}</p>}
+            <HeroSearch
+              compact
+              onSubmit={send}
+              onAttach={attach}
+              pendingFile={pendingFile}
+              onClearPending={() => setPendingFile(null)}
+            />
           </div>
         </div>
       </div>
