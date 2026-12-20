@@ -13,6 +13,8 @@ class QueryRequest(BaseModel):
     question: str
     conversation_history: Optional[list[dict]] = []
     conversation_id: Optional[int] = None
+    document_ids: Optional[list[int]] = None  # narrow document search to these files
+    force_documents: Optional[bool] = False  # question is about a just-attached PDF
 
 @router.post("/")
 def run_query(
@@ -23,4 +25,5 @@ def run_query(
     return query_controller.handle_query(
         db, body.question, body.conversation_history,
         user_id=current_user.id, conversation_id=body.conversation_id,
+        document_ids=body.document_ids, force_documents=bool(body.force_documents),
     )
