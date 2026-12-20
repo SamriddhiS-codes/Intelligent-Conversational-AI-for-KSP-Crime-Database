@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useCallback } from "react";
-import { runQuery, getConversation } from "../lib/api";
+import { useEffect } from "react";
+import { runQuery, getConversation, getDocuments, uploadDocument, deleteDocument } from "../lib/api";
 
 const WorkspaceContext = createContext(null);
 
@@ -11,15 +12,80 @@ export function WorkspaceProvider({ children }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [conversationId, setConversationId] = useState(null);
+  const [documents, setDocuments] = useState([]);
+  const [selectedDocIds, setSelectedDocIds] = useState([]); // empty = search all
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState(null);
+
+  const refreshDocuments = useCallback(async () => {
+    try {
+      setDocuments(await getDocuments());
+    } catch {
+      /* not logged in yet / backend down — ignore */
+    }
+  }, []);
+
+  useEffect(() => {
+    if (localStorage.getItem("ksp_token")) refreshDocuments();
+  }, [refreshDocuments]);
+
+  const upload = useCallback(
+    async (file) => {
+      setUploading(true);
+      setUploadError(null);
+      try {
+        await uploadDocument(file);
+        await refreshDocuments();
+      } catch (err) {
+        setUploadError(err?.response?.data?.detail || "Upload failed.");
+      } finally {
+        setUploading(false);
+      }
+    },
+    [refreshDocuments]
+  );
+
+  const removeDocument = useCallback(
+    async (id) => {
+      await deleteDocument(id);
+      setSelectedDocIds((s) => s.filter((x) => x !== id));
+      await refreshDocuments();
+    },
+    [refreshDocuments]
+  );
+
+  const toggleDocument = useCallback(
+    (id) => setSelectedDocIds((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id])),
+    []
+  );
 
   const ask = useCallback(
-    async (question) => {
+    async (rawQuestion, options = {}) => {
+      const file = options.file || null;
+      const question =
+        rawQuestion?.trim() || (file ? "Summarize this document." : "");
+      if (!question) return;
       setLoading(true);
       setError(null);
       setPrompt(question);
       try {
-        const data = await runQuery(question, history, conversationId);
-        const entry = { question, data: { ...data, question, askedAt: new Date().toISOString() } };
+        let docIds = selectedDocIds.length ? selectedDocIds : null;
+        if (file) {
+          setUploading(true);
+          try {
+            const doc = await uploadDocument(file);
+            docIds = [doc.id];
+            await refreshDocuments();
+          } finally {
+            setUploading(false);
+          }
+        }
+        const data = await runQuery(question, history, conversationId, docIds, !!file);
+        const entry = {
+          question,
+          attachment: file ? file.name : null,
+          data: { ...data, question, askedAt: new Date().toISOString() },
+        };
 
         setWorkspace({ ...data, question, askedAt: new Date().toISOString() });
         setChatEntries((prev) => [...prev, entry]);
@@ -39,7 +105,7 @@ export function WorkspaceProvider({ children }) {
         setLoading(false);
       }
     },
-    [history, conversationId]
+    [history, conversationId, selectedDocIds, refreshDocuments]
   );
 
   const reset = useCallback(() => {
@@ -90,6 +156,8 @@ export function WorkspaceProvider({ children }) {
       value={{
         history, chatEntries, workspace, prompt, loading, error,
         conversationId, ask, reset, loadConversation,
+        documents, selectedDocIds, uploading, uploadError,
+        upload, removeDocument, toggleDocument, refreshDocuments,
       }}
     >
       {children}
